@@ -282,6 +282,7 @@ def run_promo(
     only_ids: set[str] | None = None,
     opener: Callable[[str], tuple[int, str]] | None = None,
     sender: Callable[[int, PromoStep], None] | None = None,
+    sent_record_path: Path | None = None,
 ) -> dict[str, Any]:
     """
     예약 시각이 지났고 아직 성공하지 않은 방에만 전송.
@@ -292,7 +293,7 @@ def run_promo(
     moment = now or datetime.now()
     due = ignore_schedule or is_due(campaign, moment)
     plans = build_plans(campaign, room_specs, only_ids=only_ids)
-    sent_path = sent_path_for(campaign.path)
+    sent_path = sent_record_path or sent_path_for(campaign.path)
     sent = load_sent(sent_path)
     pending = pending_plans(plans, sent, force=force)
     out: dict[str, Any] = {

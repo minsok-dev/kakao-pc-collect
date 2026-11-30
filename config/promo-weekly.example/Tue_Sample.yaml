@@ -1,0 +1,9 @@
+# 참고용 샘플입니다. 실제 실행 파일명은 Tue.yaml입니다.
+id: weekly-tue
+send_time: "10:00"
+image: images/Tue.jpg
+body: |
+  화요일 홍보 문구를 입력하세요.
+rooms:
+  - id: gangnam_latin
+    url: "https://danceinfo.net/lessons"

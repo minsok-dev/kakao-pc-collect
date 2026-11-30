@@ -171,6 +171,50 @@ def cmd_promo(
         raise click.ClickException(str(out.get("status") or "promo failed"))
 
 
+@main.command("promo-weekly")
+@click.option(
+    "--campaign-dir",
+    required=True,
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="Mon.yaml ... Sun.yaml 이 있는 폴더",
+)
+@click.option("--dry-run", is_flag=True, help="카카오톡에 보내지 않고 오늘 계획만 출력")
+@click.option("--force", is_flag=True, help="오늘 이미 성공한 방도 다시 전송")
+@click.option(
+    "--room",
+    "rooms",
+    multiple=True,
+    help="오늘 캠페인 안의 이 방 id만 전송",
+)
+@click.pass_context
+def cmd_promo_weekly(
+    ctx: click.Context,
+    campaign_dir: Path,
+    dry_run: bool,
+    force: bool,
+    rooms: tuple[str, ...],
+) -> None:
+    """오늘 요일의 캠페인을 골라 날짜별로 한 번만 전송합니다."""
+    from kakao_pc_collect.promo_campaign import PromoCampaignError
+    from kakao_pc_collect.promo_weekly import run_weekly_promo
+
+    settings = ctx.obj["settings"]
+    try:
+        out = run_weekly_promo(
+            campaign_dir,
+            settings.rooms,
+            coords=settings.coords,
+            dry_run=dry_run,
+            force=force,
+            only_ids=set(rooms) if rooms else None,
+        )
+    except PromoCampaignError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(out, ensure_ascii=False, indent=2))
+    if not out.get("ok"):
+        raise click.ClickException(str(out.get("status") or "promo-weekly failed"))
+
+
 @main.command("calibrate")
 @click.option(
     "--title",
