@@ -424,6 +424,39 @@ def press_enter_if_foreground(hwnd: int) -> bool:
     return True
 
 
+def clear_input_if_foreground(hwnd: int) -> bool:
+    """
+    전경이 hwnd 일 때만 입력칸 전체 선택(Ctrl+A) 후 Delete.
+    [변경사유]: 입력칸에 남은 글 뒤에 새 글이 이어 붙어 함께 전송되는 것을 막는다.
+    """
+    import win32api
+    import win32con
+    import win32gui
+
+    bring_to_front(hwnd)
+    fg = win32gui.GetForegroundWindow()
+    if int(fg) != int(hwnd):
+        log.warning(
+            "clear_input skipped — foreground is not target fg=%s title=%r",
+            fg,
+            window_title(int(fg)) if fg else "",
+        )
+        return False
+    time.sleep(0.05)
+    win32api.keybd_event(win32con.VK_CONTROL, 0, 0, 0)
+    win32api.keybd_event(ord("A"), 0, 0, 0)
+    time.sleep(0.04)
+    win32api.keybd_event(ord("A"), 0, win32con.KEYEVENTF_KEYUP, 0)
+    win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
+    time.sleep(0.05)
+    win32api.keybd_event(win32con.VK_DELETE, 0, 0, 0)
+    time.sleep(0.04)
+    win32api.keybd_event(win32con.VK_DELETE, 0, win32con.KEYEVENTF_KEYUP, 0)
+    time.sleep(0.1)
+    log.info("clear_input_if_foreground ok hwnd=%s", hwnd)
+    return True
+
+
 # [변경사유]: 카톡 클립보드 붙여넣기용. 긴 변만 줄이고 원본 파일은 그대로 둔다.
 PROMO_IMAGE_MAX_EDGE = 1920
 

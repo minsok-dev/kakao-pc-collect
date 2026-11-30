@@ -45,6 +45,12 @@ from kakao_pc_collect.uia_kakao import (
     hwnd_of,
     open_room_by_search,
 )
+from kakao_pc_collect.ui_lock import (
+    COLLECT_WAIT_SEC,
+    NOTIFY_WAIT_SEC,
+    UiBusy,
+    kakao_ui_lock,
+)
 from kakao_pc_collect.watermark import (
     load_watermarks,
     max_stem_among,
@@ -357,28 +363,36 @@ def run_collect(
 
     try:
         results: list[dict] = []
-        for room in rooms:
-            log.info("=== room %s ===", room.id)
-            try:
-                results.append(
-                    collect_room(
-                        settings,
-                        room,
-                        chats=chats,
-                        photos=photos,
-                        dry_run=dry_run,
+        # [변경사유]: 홍보와 카톡 화면·클립보드를 동시에 쓰지 않게 방 순회 동안 공유 잠금을 잡는다.
+        # 홍보가 도는 중이면 끝날 때까지 기다린다(수집 누락 방지). import 체인은 카톡을 안 쓰므로 잠금 밖.
+        with kakao_ui_lock(
+            settings.data_dir,
+            owner="collect",
+            wait_sec=COLLECT_WAIT_SEC,
+            enabled=not dry_run,
+        ):
+            for room in rooms:
+                log.info("=== room %s ===", room.id)
+                try:
+                    results.append(
+                        collect_room(
+                            settings,
+                            room,
+                            chats=chats,
+                            photos=photos,
+                            dry_run=dry_run,
+                        )
                     )
-                )
-            except Exception as exc:  # noqa: BLE001
-                log.exception("room failed id=%s", room.id)
-                results.append(
-                    {
-                        "room_id": room.id,
-                        "search": room.search,
-                        "error": str(exc),
-                    }
-                )
-                continue
+                except Exception as exc:  # noqa: BLE001
+                    log.exception("room failed id=%s", room.id)
+                    results.append(
+                        {
+                            "room_id": room.id,
+                            "search": room.search,
+                            "error": str(exc),
+                        }
+                    )
+                    continue
 
         do_import = settings.run_import if run_import is None else run_import
         do_upload = settings.run_upload if run_upload is None else run_upload
@@ -427,12 +441,19 @@ def run_collect(
 
             notify_search = (settings.admin_notify_search or "").strip()
             if notify_search:
-                notify_out = send_admin_summary(
-                    search=notify_search,
-                    text=str(report.get("admin_summary_ko") or ""),
-                    coords=settings.coords,
-                    dry_run=False,
-                )
+                # [변경사유]: 관리자 알림도 카톡 화면을 쓰므로 공유 잠금 안에서 보낸다.
+                try:
+                    with kakao_ui_lock(
+                        settings.data_dir, owner="collect-notify", wait_sec=NOTIFY_WAIT_SEC
+                    ):
+                        notify_out = send_admin_summary(
+                            search=notify_search,
+                            text=str(report.get("admin_summary_ko") or ""),
+                            coords=settings.coords,
+                            dry_run=False,
+                        )
+                except UiBusy as exc:
+                    notify_out = {"ok": False, "error": f"ui_busy:{exc.owner}"}
                 report["admin_notify"] = notify_out
                 write_run_report_latest_and_archive(
                     settings.data_dir,

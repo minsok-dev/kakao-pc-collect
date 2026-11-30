@@ -1,9 +1,13 @@
 # 참고용 샘플입니다. 실제 실행 파일명은 Wed.yaml입니다.
 id: weekly-wed
+# [변경사유]: 발송 시간은 수집 스케줄러와 겹치면 안 된다 — 안내 주석 추가 (상세는 Mon_Sample.yaml 참고)
+# 수집은 01/07/09/13/17/19/22시에 시작해 최대 약 40분간 카카오톡을 쓴다 (2026-11-30 기준).
+# 권장 발송 시각: 10:00~12:30 또는 14:00~16:30. 수집 스케줄러가 바뀌면 이 주석도 고칠 것.
 send_time: "10:00"
 image: images/Wed.jpg
 body: |
   수요일 홍보 문구를 입력하세요.
 rooms:
   - id: gangnam_latin
+    enabled: true
     url: "https://danceinfo.net/lessons"

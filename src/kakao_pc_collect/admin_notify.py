@@ -16,6 +16,7 @@ from kakao_pc_collect.uia_kakao import (
     title_is_room_match,
 )
 from kakao_pc_collect.win_click import (
+    clear_input_if_foreground,
     click_client,
     paste_into_hwnd,
     window_client_size,
@@ -118,6 +119,10 @@ def send_admin_summary(
         xy = _message_input_xy(hwnd, coords)
         click_client(hwnd, xy, dry_run=False, label="message_input")
         time.sleep(0.2)
+        # [변경사유]: 입력칸에 남은 글(예: 저장 경로) 뒤에 요약이 붙어 함께 전송되는 것을 막는다.
+        if not clear_input_if_foreground(hwnd):
+            out["error"] = "input_clear_failed"
+            return out
         if not paste_into_hwnd(hwnd, text):
             out["error"] = "paste_failed"
             return out

@@ -9,7 +9,8 @@
 | 요일별 자동 홍보 | [promo-weekly.md](promo-weekly.md) |
 | 명령 | `kakao-pc-collect promo` |
 | 예시 | `config/promo.example.yaml` |
-| 단위 테스트 | `tests/test_promo_campaign.py` (10개). 전체 `pytest` 75 passed |
+| 단위 테스트 | `tests/test_promo_campaign.py`, `tests/test_promo_weekly.py`, `tests/test_promo_safety.py`. 전체 `pytest` 104 passed (2026-11-30) |
+| 안전장치 | 단계별 전송 기록·재시도 3회·확인 필요 단계 자동 재시도 금지·발송 기한(요일 홍보)·공유 잠금(`ui_lock.py`)·입력칸 비우기·결과 알림. 상세는 [promo-weekly.md](promo-weekly.md) |
 | 실전송 | 이 PC 카카오 창에 붙여넣기까지는 아직 확인하지 않음 |
 
 수집(`run`)과 완료 알림(`notify-test`)은 바꾸지 않는다. 홍보는 그 둘과 **다른 시각**에 실행한다. 같은 카카오톡 창을 클릭하기 때문이다.

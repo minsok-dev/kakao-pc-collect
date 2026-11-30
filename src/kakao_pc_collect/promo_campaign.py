@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -182,7 +183,11 @@ def load_campaign(path: Path) -> PromoCampaign:
         raise PromoCampaignError(f"캠페인 파일 없음: {path}")
     # [변경사유]: body/body2 의 `|` 가 마지막 빈 줄을 버리므로 읽기 전에 `|+` 로 맞춘다.
     raw_text = _preserve_body_block_breaks(path.read_text(encoding="utf-8"))
-    raw = yaml.safe_load(raw_text) or {}
+    # [변경사유]: YAML 문법 오류가 파이썬 트레이스백으로 끝나 원인을 알기 어려웠다 — 파일명과 위치를 담아 알린다.
+    try:
+        raw = yaml.safe_load(raw_text) or {}
+    except yaml.YAMLError as exc:
+        raise PromoCampaignError(f"YAML 문법 오류 ({path.name}): {exc}") from exc
     if not isinstance(raw, dict):
         raise PromoCampaignError("캠페인 파일은 YAML 객체여야 합니다")
     rooms_raw = raw.get("rooms") or []
@@ -308,32 +313,113 @@ def is_due(campaign: PromoCampaign, now: datetime) -> bool:
     return now >= campaign.send_at
 
 
-def load_sent(path: Path) -> dict[str, dict]:
-    """방 id → {ok, error, steps, at}. 파일 없으면 빈 기록."""
-    if not path.is_file():
-        return {}
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    rooms = raw.get("rooms") if isinstance(raw, dict) else None
-    if not isinstance(rooms, dict):
-        return {}
-    return {str(key): value for key, value in rooms.items() if isinstance(value, dict)}
+# [변경사유]: 실패 재시도가 같은 글을 다시 보내지 않게 방 단위가 아니라 말풍선(단계) 단위로 기록한다.
+# 방 기록: {ok, state, attempts, steps: {label: done|in_progress|failed|unknown}, error, at}
+MAX_ROOM_ATTEMPTS = 3
+STEP_DONE = "done"
+STEP_IN_PROGRESS = "in_progress"
+STEP_FAILED = "failed"
+STEP_UNKNOWN = "unknown"
+
+ROOM_DONE = "done"
+ROOM_NEW = "new"
+ROOM_RETRY = "retry"
+ROOM_NEEDS_CHECK = "needs_check"
+ROOM_GAVE_UP = "gave_up"
 
 
-def mark_sent(path: Path, room_id: str, record: dict) -> None:
-    """방 하나 기록을 바로 저장. 중간에 끊겨도 이미 보낸 방은 남긴다."""
-    rooms = load_sent(path)
-    rooms[room_id] = record
+class StepNotSent(RuntimeError):
+    """Enter 를 누르기 전에 실패해 말풍선이 나가지 않았다고 확신하는 경우. 같은 단계를 다시 보내도 안전."""
+
+
+def _atomic_write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps({"rooms": rooms}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    log.info(
-        "promo sent record room=%s ok=%s file=%s",
-        room_id,
-        bool(record.get("ok")),
-        path.name,
-    )
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load_record(path: Path) -> dict:
+    """{rooms: {방 id: 기록}, meta: {...}}. 파일이 없으면 빈 기록."""
+    if not path.is_file():
+        return {"rooms": {}, "meta": {}}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        # [변경사유]: 깨진 기록을 빈 기록으로 읽으면 이미 보낸 글을 다시 보낼 수 있어 멈춘다.
+        raise PromoCampaignError(f"전송 기록 파일을 읽을 수 없습니다: {path} ({exc})") from exc
+    if not isinstance(raw, dict):
+        return {"rooms": {}, "meta": {}}
+    rooms = raw.get("rooms")
+    meta = raw.get("meta")
+    return {
+        "rooms": (
+            {str(key): value for key, value in rooms.items() if isinstance(value, dict)}
+            if isinstance(rooms, dict)
+            else {}
+        ),
+        "meta": dict(meta) if isinstance(meta, dict) else {},
+    }
+
+
+def load_sent(path: Path) -> dict[str, dict]:
+    """방 id → 방 기록. 파일 없으면 빈 기록."""
+    return load_record(path)["rooms"]
+
+
+def mark_sent(path: Path, room_id: str, record: dict, *, quiet: bool = False) -> None:
+    """방 하나 기록을 바로 저장. 중간에 끊겨도 이미 보낸 단계는 남긴다. meta 는 보존한다."""
+    data = load_record(path)
+    data["rooms"][room_id] = record
+    _atomic_write_json(path, data)
+    if not quiet:
+        log.info(
+            "promo sent record room=%s ok=%s state=%s file=%s",
+            room_id,
+            bool(record.get("ok")),
+            record.get("state"),
+            path.name,
+        )
+
+
+def load_meta(path: Path) -> dict:
+    return load_record(path)["meta"]
+
+
+def update_meta(path: Path, **values: object) -> None:
+    """알림 보낸 여부 같은 하루 단위 표시. 방 기록은 건드리지 않는다."""
+    data = load_record(path)
+    data["meta"].update(values)
+    _atomic_write_json(path, data)
+
+
+def room_steps(record: dict | None) -> dict[str, str]:
+    """단계 진행 기록. 예전 형식(라벨 목록)은 진행 정보가 없으므로 빈 값."""
+    steps = (record or {}).get("steps")
+    if not isinstance(steps, dict):
+        return {}
+    return {str(key): str(value) for key, value in steps.items()}
+
+
+def room_state(record: dict | None, max_attempts: int = MAX_ROOM_ATTEMPTS) -> str:
+    """
+    방 상태.
+    done: 전부 나감 / needs_check: 나갔는지 알 수 없는 단계가 있음(자동 재시도 금지)
+    gave_up: 시도 횟수 초과 / retry: 다음 실행에서 이어서 보냄 / new: 아직 시도 안 함
+    """
+    if not record:
+        return ROOM_NEW
+    if record.get("ok"):
+        return ROOM_DONE
+    if any(
+        value in (STEP_IN_PROGRESS, STEP_UNKNOWN) for value in room_steps(record).values()
+    ):
+        return ROOM_NEEDS_CHECK
+    if int(record.get("attempts") or 0) >= max_attempts:
+        return ROOM_GAVE_UP
+    if int(record.get("attempts") or 0) == 0 and not room_steps(record):
+        return ROOM_NEW if "ok" not in record else ROOM_RETRY
+    return ROOM_RETRY
 
 
 def pending_plans(
@@ -341,18 +427,55 @@ def pending_plans(
     sent: dict[str, dict],
     *,
     force: bool,
+    max_attempts: int = MAX_ROOM_ATTEMPTS,
 ) -> list[RoomPlan]:
-    """ok 인 방은 건너뛴다. force 면 성공한 방도 다시 포함한다."""
+    """
+    보낼 방. 다 보낸 방, 확인이 필요한 방, 시도 횟수를 넘긴 방은 건너뛴다.
+    force 면 모두 다시 포함한다.
+    """
     if force:
         return list(plans)
     pending: list[RoomPlan] = []
     for plan in plans:
-        record = sent.get(plan.id) or {}
-        if record.get("ok"):
+        state = room_state(sent.get(plan.id), max_attempts)
+        if state == ROOM_DONE:
             log.info("promo skip already sent room=%s", plan.id)
+            continue
+        if state in (ROOM_NEEDS_CHECK, ROOM_GAVE_UP):
+            log.warning("promo skip blocked room=%s state=%s", plan.id, state)
             continue
         pending.append(plan)
     return pending
+
+
+def summarize_rooms(
+    plans: list[RoomPlan],
+    sent: dict[str, dict],
+    max_attempts: int = MAX_ROOM_ATTEMPTS,
+) -> list[dict]:
+    """오늘 대상 방별 현재 상태. 관리자 알림과 last_run 기록에 쓴다."""
+    items: list[dict] = []
+    for plan in plans:
+        record = sent.get(plan.id) or {}
+        steps = room_steps(record)
+        items.append(
+            {
+                "id": plan.id,
+                "search": plan.search,
+                "state": room_state(record, max_attempts),
+                "attempts": int(record.get("attempts") or 0),
+                "error": str(record.get("error") or ""),
+                "check_steps": [
+                    label
+                    for label, value in steps.items()
+                    if value in (STEP_IN_PROGRESS, STEP_UNKNOWN)
+                ],
+                "todo_steps": [
+                    step.label for step in plan.steps if steps.get(step.label) != STEP_DONE
+                ],
+            }
+        )
+    return items
 
 
 def missing_image_files(plans: list[RoomPlan]) -> list[str]:

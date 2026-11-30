@@ -32,9 +32,13 @@ def _write_day_with_room_extra(folder: Path) -> None:
 body: "공통 문구"
 rooms:
   - id: room_a
+    enabled: true
     url: "https://example.com"
     body2: "방별 추가 문구"
     url2: "https://example.com/extra"
+  - id: room_disabled
+    enabled: false
+    url: "https://example.com/disabled"
 ''',
         encoding="utf-8",
     )
@@ -101,6 +105,7 @@ def test_weekly_keeps_room_specific_second_set(tmp_path: Path) -> None:
         "body2",
         "url2",
     ]
+    assert [room["id"] for room in out["rooms"]] == ["room_a"]
     assert labels == []
 
 

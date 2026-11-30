@@ -13,6 +13,7 @@ from kakao_pc_collect.promo_campaign import (
     KAKAO_EDGE_BREAK,
     PromoCampaignError,
     PromoStep,
+    StepNotSent,
     build_plans,
     load_campaign,
     load_sent,
@@ -323,7 +324,8 @@ rooms:
     def _send(hwnd: int, step) -> None:
         calls.append((str(hwnd), step.label))
         if step.label == "url" and step.value.endswith("/b"):
-            raise RuntimeError("boom")
+            # [변경사유]: Enter 전 실패(StepNotSent)는 같은 단계부터 이어 보내도 안전하다.
+            raise StepNotSent("enter_failed")
 
     first = run_promo(
         path,
@@ -358,7 +360,8 @@ rooms:
         sender=_send_ok,
     )
     assert second["status"] == "sent"
-    assert [label for _hwnd, label in calls] == ["image", "body", "url", "body2"]
+    # [변경사유]: 이미 나간 image·body 는 다시 보내지 않고, 실패한 url 부터 이어 보낸다(중복 방지).
+    assert [label for _hwnd, label in calls] == ["url", "body2"]
     assert load_sent(sent_path_for(path))["hongdae_bonita"]["ok"] is True
 
 

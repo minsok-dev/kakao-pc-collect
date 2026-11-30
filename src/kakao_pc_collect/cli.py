@@ -152,6 +152,7 @@ def cmd_promo(
     """
     from kakao_pc_collect.promo_campaign import PromoCampaignError
     from kakao_pc_collect.promo_send import run_promo
+    from kakao_pc_collect.ui_lock import kakao_ui_lock
 
     settings = ctx.obj["settings"]
     try:
@@ -163,6 +164,8 @@ def cmd_promo(
             force=force,
             ignore_schedule=ignore_schedule,
             only_ids=set(rooms) if rooms else None,
+            # [변경사유]: 수집·알림과 카톡 화면을 동시에 쓰지 않게 공유 잠금을 잡는다(못 잡으면 busy).
+            ui_lock=lambda: kakao_ui_lock(settings.data_dir, owner="promo", wait_sec=0),
         )
     except PromoCampaignError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -181,6 +184,12 @@ def cmd_promo(
 @click.option("--dry-run", is_flag=True, help="카카오톡에 보내지 않고 오늘 계획만 출력")
 @click.option("--force", is_flag=True, help="오늘 이미 성공한 방도 다시 전송")
 @click.option(
+    "--check",
+    "check_all",
+    is_flag=True,
+    help="Mon~Sun 요일 파일 전체를 검사(카톡·전송 없음). 문법 오류·방·이미지 확인",
+)
+@click.option(
     "--room",
     "rooms",
     multiple=True,
@@ -192,13 +201,56 @@ def cmd_promo_weekly(
     campaign_dir: Path,
     dry_run: bool,
     force: bool,
+    check_all: bool,
     rooms: tuple[str, ...],
 ) -> None:
     """오늘 요일의 캠페인을 골라 날짜별로 한 번만 전송합니다."""
     from kakao_pc_collect.promo_campaign import PromoCampaignError
-    from kakao_pc_collect.promo_weekly import run_weekly_promo
+    from kakao_pc_collect.promo_weekly import check_weekly_campaigns, run_weekly_promo
+    from kakao_pc_collect.ui_lock import NOTIFY_WAIT_SEC, UiBusy, kakao_ui_lock
 
     settings = ctx.obj["settings"]
+    if check_all:
+        # [변경사유]: 방 목록이 요일 파일 7개에 복사돼 있어 한 번에 훑어보는 점검 명령.
+        rows = check_weekly_campaigns(campaign_dir, settings.rooms)
+        bad = False
+        for row in rows:
+            head = f"{row['day']}  {row['file']:<9}"
+            if not row["exists"] or not row["enabled"]:
+                click.echo(f"{head} -- {row.get('note')}")
+                continue
+            status = "오류" if row["errors"] else "OK"
+            bad = bad or bool(row["errors"])
+            off = f" / 끔: {','.join(row['rooms_off'])}" if row["rooms_off"] else ""
+            click.echo(
+                f"{head} {status}  발송 {row['send_time'] or '(즉시)'}  "
+                f"방 {len(row['rooms_on'])}: {','.join(row['rooms_on'])}{off}"
+            )
+            for err in row["errors"]:
+                click.echo(f"      ! {err}")
+        if bad:
+            raise click.ClickException("요일 파일에 오류가 있습니다")
+        return
+
+    # [변경사유]: 수집·알림과 카톡 화면을 동시에 쓰지 않게 공유 잠금을 잡고, 결과를 관리자 방에 알린다.
+    notify_search = (settings.admin_notify_search or "").strip()
+
+    def _notifier(text: str) -> dict:
+        from kakao_pc_collect.admin_notify import send_admin_summary
+
+        try:
+            with kakao_ui_lock(
+                settings.data_dir, owner="promo-notify", wait_sec=NOTIFY_WAIT_SEC
+            ):
+                return send_admin_summary(
+                    search=notify_search,
+                    text=text,
+                    coords=settings.coords,
+                    dry_run=False,
+                )
+        except UiBusy as exc:
+            return {"ok": False, "error": f"ui_busy:{exc.owner}"}
+
     try:
         out = run_weekly_promo(
             campaign_dir,
@@ -207,6 +259,8 @@ def cmd_promo_weekly(
             dry_run=dry_run,
             force=force,
             only_ids=set(rooms) if rooms else None,
+            ui_lock=lambda: kakao_ui_lock(settings.data_dir, owner="promo-weekly", wait_sec=0),
+            notifier=_notifier if (notify_search and not dry_run) else None,
         )
     except PromoCampaignError as exc:
         raise click.ClickException(str(exc)) from exc

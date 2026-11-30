@@ -200,6 +200,11 @@ def test_send_admin_summary_uses_friends_tab_and_restores_chats() -> None:
         ),
         patch("kakao_pc_collect.admin_notify.focus_window"),
         patch("kakao_pc_collect.admin_notify.click_client"),
+        # [변경사유]: 붙여넣기 전 입력칸 비우기가 추가되어 실제 키 입력이 나가지 않게 막는다.
+        patch(
+            "kakao_pc_collect.admin_notify.clear_input_if_foreground",
+            return_value=True,
+        ),
         patch(
             "kakao_pc_collect.admin_notify.paste_into_hwnd",
             return_value=True,

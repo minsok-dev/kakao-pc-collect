@@ -127,7 +127,23 @@ kakao-pc-collect promo --campaign data/promo/current.yaml --dry-run
 kakao-pc-collect promo --campaign data/promo/current.yaml
 ```
 
-작업 스케줄러는 10분마다 두 번째 명령을 호출하면 된다. `send_at` 전에는 보내지 않고, 성공한 방은 `current.yaml.sent.json` 에 남아 다시 나가지 않는다. 재전송은 그 파일을 지우거나 `--force`.
+작업 스케줄러는 10분마다 두 번째 명령을 호출하면 된다. `send_at` 전에는 보내지 않고, 이미 나간 말풍선은 `current.yaml.sent.json` 에 단계별로 남아 다시 나가지 않는다(실패하면 실패한 단계부터 이어 보냄, 방마다 최대 3회). 재전송은 `--force`.
+
+<!-- [변경사유]: 요일별 홍보·공유 잠금·결과 알림 안내 추가 -->
+### 요일별 자동 홍보 (`promo-weekly`)
+
+요일마다 다른 문구를 **작업 스케줄러 하나**로 자동 발송한다. 요일 파일(`Mon.yaml` ... `Sun.yaml`)을 폴더에 두고 오늘 요일 것을 자동 선택한다. 샘플은 `config/promo-weekly.example/`.
+
+```text
+kakao-pc-collect promo-weekly --campaign-dir data/promo/weekly --check      # 요일 파일 7개 전체 점검(전송 없음)
+kakao-pc-collect promo-weekly --campaign-dir data/promo/weekly --dry-run    # 오늘 계획만 확인
+kakao-pc-collect promo-weekly --campaign-dir data/promo/weekly              # 스케줄러가 10분마다 실행
+```
+
+- 이미지는 사용자가 `images/` 에 저장한다. 문구·숫자·날짜는 고정값이라 발송 전에 직접 수정한다.
+- 발송 시각(`send_time`)은 수집 스케줄러 시간대를 피해 정한다. 수집·관리자 알림·홍보는 `data/kakao-ui.lock` 공유 잠금으로 카톡 화면을 동시에 쓰지 않는다.
+- 결과는 관리자 방(`KAKAO_ADMIN_NOTIFY_SEARCH`)에 하루 한 번 알리고, `data/promo/weekly/.sent/last_run.json` 에도 남긴다.
+- 자세한 사용법: [docs/promo-weekly.md](docs/promo-weekly.md)
 
 ## 환경 변수
 
