@@ -84,6 +84,112 @@ def _txt_names(chats_dir: Path) -> set[str]:
     return {p.name for p in chats_dir.glob("*.txt")}
 
 
+def parse_save_dialog_address(text: str) -> str | None:
+    """
+    저장 창 주소 표시줄 텍스트 → 폴더 경로. 경로 형태가 아니면 None.
+    [변경사유]: 폴더 이동이 실제로 됐는지 확인 — 'D:\\a' 앞에 '주소: ' 같은 라벨이 붙는다.
+    """
+    t = (text or "").strip()
+    if ": " in t:
+        t = t.split(": ", 1)[1].strip()
+    if len(t) >= 3 and t[1:3] == ":\\":
+        return t
+    if t.startswith("\\\\"):
+        return t
+    return None
+
+
+def save_folder_matches(current: str, target: str) -> bool:
+    import os
+
+    def norm(p: str) -> str:
+        return os.path.normcase(os.path.normpath(p.strip()))
+
+    return norm(current) == norm(target)
+
+
+def read_save_dialog_folder(save_hwnd: int) -> str | None:
+    """
+    저장 창 주소 표시줄(ToolbarWindow32)의 현재 폴더. 못 읽으면 None.
+    [변경사유]: 폴더 이동 실패 시 직전 방 폴더에 저장되는 문제 확인용.
+    """
+    try:
+        import win32gui
+    except ImportError:
+        return None
+    found: list[str] = []
+
+    def _cb(h: int, _extra: object) -> bool:
+        try:
+            if win32gui.GetClassName(h) == "ToolbarWindow32":
+                path = parse_save_dialog_address(win32gui.GetWindowText(h))
+                if path:
+                    found.append(path)
+        except Exception:  # noqa: BLE001
+            pass
+        return True
+
+    try:
+        if not win32gui.IsWindow(save_hwnd):
+            return None
+        win32gui.EnumChildWindows(save_hwnd, _cb, None)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("save-dialog address read fail hwnd=%s err=%s", save_hwnd, exc)
+        return None
+    return found[0] if found else None
+
+
+def _sibling_chats_dirs(chats_dir: Path) -> list[Path]:
+    """같은 raw 아래 다른 방의 chats 폴더 (raw/<room>/chats 구조일 때만)."""
+    if chats_dir.name != "chats":
+        return []
+    raw = chats_dir.parent.parent
+    if not raw.is_dir():
+        return []
+    me = chats_dir.resolve()
+    return sorted(
+        d for d in raw.glob("*/chats") if d.is_dir() and d.resolve() != me
+    )
+
+
+def snapshot_sibling_txt(chats_dir: Path) -> dict[Path, set[str]]:
+    return {d: _txt_names(d) for d in _sibling_chats_dirs(chats_dir)}
+
+
+def find_new_sibling_txt(before: dict[Path, set[str]]) -> list[Path]:
+    """저장 시작 후 다른 방 chats 에 새로 생긴 txt."""
+    out: list[Path] = []
+    for d, names in before.items():
+        for name in sorted(_txt_names(d) - names):
+            out.append(d / name)
+    return out
+
+
+def relocate_misplaced_txt(
+    chats_dir: Path, before: dict[Path, set[str]]
+) -> list[Path]:
+    """
+    다른 방 폴더에 잘못 저장된 내보내기 txt 를 chats_dir 로 옮긴다.
+    [변경사유]: 저장 창 폴더 이동 실패 시 txt 가 직전 방 폴더에 저장되어
+    그 방 최신 txt 로 파싱되던 문제 (2026-11-20 ksf_salva_tour, 11-30 hongton_latin).
+    쓰는 중이면 이동이 실패할 수 있어 다음 루프에서 다시 시도한다.
+    """
+    moved: list[Path] = []
+    for src in find_new_sibling_txt(before):
+        dest = chats_dir / src.name
+        if dest.exists():
+            log.warning("misplaced txt skip — dest exists src=%s dest=%s", src, dest)
+            continue
+        try:
+            src.rename(dest)
+        except OSError as exc:
+            log.info("misplaced txt move retry later src=%s err=%s", src, exc)
+            continue
+        log.warning("misplaced export txt moved src=%s dest=%s", src, dest)
+        moved.append(dest)
+    return moved
+
+
 def _txt_sizes(chats_dir: Path, names: set[str]) -> dict[str, int]:
     """새 txt 바이트 크기. 쓰기가 끝나기 전에는 값이 변한다."""
     out: dict[str, int] = {}
@@ -124,11 +230,13 @@ def dismiss_export_complete_dialog(
     txt_before: set[str],
     wait_sec: float = 300.0,
     stable_sec: float = 1.8,
+    sibling_before: dict[Path, set[str]] | None = None,
 ) -> None:
     """
     새 txt 크기가 멈출 때까지 대기 → Enter(확인).
     [변경사유]: 팝업은 Name 없는 방 자식 창. 제목 검색 불가. 포커스 있으면 Enter.
     진행 중 Enter 는 취소가 될 수 있어 파일 안정화 후에만 보낸다.
+    [변경사유]: sibling_before 가 있으면 다른 방 폴더에 잘못 저장된 txt 를 chats_dir 로 옮긴다.
     """
     from pywinauto.keyboard import send_keys
 
@@ -150,6 +258,10 @@ def dismiss_export_complete_dialog(
     while time.time() - started < wait_sec:
         elapsed = time.time() - started
         new_txt = _txt_names(chats_dir) - txt_before
+        # [변경사유]: 저장 창 폴더 이동 실패 시 직전 방 폴더로 간 txt 를 되돌림
+        if not new_txt and sibling_before:
+            if relocate_misplaced_txt(chats_dir, sibling_before):
+                new_txt = _txt_names(chats_dir) - txt_before
         sizes = _txt_sizes(chats_dir, new_txt)
         fg = window_title(foreground_hwnd())
         if new_txt and txt_write_is_stable(last_sizes, sizes):
@@ -856,21 +968,50 @@ def export_chat_txt(
     # 주소 표시줄: Alt+D → 경로 붙여넣기 → Enter → Alt+S(저장)
     # [변경사유]: 주소창에 포커스가 남으면 Enter 가 저장이 아니라 경로 확인만 됨
     txt_before = _txt_names(chats_dir)
+    sibling_before = snapshot_sibling_txt(chats_dir)
     log.info("save-dialog set folder chats_dir=%s txt_before=%s", chats_dir, len(txt_before))
-    send_keys("%d")
-    time.sleep(0.25)
-    send_keys("^a")
-    time.sleep(0.05)
-    paste_unicode(str(chats_dir.resolve()))
-    time.sleep(0.2)
-    send_keys("{ENTER}")
-    time.sleep(0.6)
-    _confirm_save_as(save_hwnd)
+    target_dir = str(chats_dir.resolve())
+    # [변경사유]: 폴더 이동 결과를 주소창으로 확인 — 실패하면 직전 방 폴더에 저장됨
+    dialog_open = True
+    for attempt in range(1, 4):
+        if attempt > 1:
+            bring_to_front(save_hwnd)
+            time.sleep(0.25)
+        send_keys("%d")
+        time.sleep(0.25)
+        send_keys("^a")
+        time.sleep(0.05)
+        paste_unicode(target_dir)
+        time.sleep(0.2)
+        send_keys("{ENTER}")
+        time.sleep(0.6)
+        if find_hwnd_by_title_contains(SAVE_AS_TITLE) is None:
+            log.warning("save-dialog closed during folder set attempt=%s", attempt)
+            dialog_open = False
+            break
+        current = read_save_dialog_folder(save_hwnd)
+        if current is None:
+            log.warning(
+                "save-dialog folder unreadable attempt=%s — 확인 없이 진행", attempt
+            )
+            break
+        if save_folder_matches(current, target_dir):
+            log.info("save-dialog folder ok attempt=%s folder=%s", attempt, current)
+            break
+        log.warning(
+            "save-dialog folder mismatch attempt=%s current=%s target=%s",
+            attempt,
+            current,
+            target_dir,
+        )
+    if dialog_open:
+        _confirm_save_as(save_hwnd)
     dismiss_export_complete_dialog(
         room_hwnd=hwnd,
         room_title=room_title,
         chats_dir=chats_dir,
         txt_before=txt_before,
+        sibling_before=sibling_before,
     )
     bring_to_front(hwnd)
     log.info("export_chat_txt done")

@@ -77,6 +77,63 @@ def test_classify_save_wait_still_on_room() -> None:
     )
 
 
+def test_parse_save_dialog_address() -> None:
+    # [변경사유]: 저장 창 주소창으로 폴더 이동 확인
+    from kakao_pc_collect.uia_kakao import parse_save_dialog_address
+
+    assert (
+        parse_save_dialog_address("주소: D:\\raw\\hongton_latin\\chats")
+        == "D:\\raw\\hongton_latin\\chats"
+    )
+    assert parse_save_dialog_address("Address: D:\\raw") == "D:\\raw"
+    assert parse_save_dialog_address("D:\\raw") == "D:\\raw"
+    assert parse_save_dialog_address("주소: 문서") is None
+    assert parse_save_dialog_address("") is None
+
+
+def test_save_folder_matches() -> None:
+    from kakao_pc_collect.uia_kakao import save_folder_matches
+
+    assert save_folder_matches("D:\\Raw\\a\\chats", "d:\\raw\\a\\chats\\") is True
+    assert save_folder_matches("D:\\raw\\b\\chats", "D:\\raw\\a\\chats") is False
+
+
+def test_relocate_misplaced_txt(tmp_path) -> None:
+    # [변경사유]: 직전 방 폴더에 저장된 내보내기 txt 를 원래 방으로 옮김
+    from kakao_pc_collect.uia_kakao import (
+        relocate_misplaced_txt,
+        snapshot_sibling_txt,
+    )
+
+    raw = tmp_path / "raw"
+    mine = raw / "hongton_latin" / "chats"
+    other = raw / "gyeonggi_latin_news" / "chats"
+    mine.mkdir(parents=True)
+    other.mkdir(parents=True)
+    (other / "old.txt").write_text("x", encoding="utf-8")
+
+    before = snapshot_sibling_txt(mine)
+    assert set(before) == {other}
+
+    (other / "KakaoTalk_20261130_1906_27_933_group.txt").write_text(
+        "hongton", encoding="utf-8"
+    )
+    moved = relocate_misplaced_txt(mine, before)
+
+    assert [p.name for p in moved] == ["KakaoTalk_20261130_1906_27_933_group.txt"]
+    assert (mine / "KakaoTalk_20261130_1906_27_933_group.txt").is_file()
+    assert sorted(p.name for p in other.iterdir()) == ["old.txt"]
+    assert relocate_misplaced_txt(mine, before) == []
+
+
+def test_sibling_dirs_require_chats_layout(tmp_path) -> None:
+    from kakao_pc_collect.uia_kakao import snapshot_sibling_txt
+
+    d = tmp_path / "somewhere"
+    d.mkdir()
+    assert snapshot_sibling_txt(d) == {}
+
+
 def test_search_bar_open_by_edit_count() -> None:
     # [변경사유]: Edit=0 닫힘 / 1 이상 열림 — 돋보기는 닫힘일 때만
     assert is_search_bar_open_by_edit_count(0) is False
