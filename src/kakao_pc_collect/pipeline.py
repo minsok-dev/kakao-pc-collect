@@ -92,11 +92,19 @@ def _kakao_image_names(folder: Path) -> set[str]:
 
 
 def _existing_photo_names(photos_dir: Path) -> set[str]:
-    """photos + 같은 방 non_posters.
+    """photos + 같은 방 non_posters + media_tombstone.
 
     [변경사유]: 빼 둔 non_poster 를 다음 수집이 photos 로 다시 받지 않게 한다.
+    [변경사유]: cleanup 으로 파일을 지워도 tombstone 이름으로 재다운로드 skip.
     """
-    return _kakao_image_names(photos_dir) | _kakao_image_names(photos_dir.parent / "non_posters")
+    from kakao_pc_collect.tombstone import names_in_tombstone
+
+    room_dir = photos_dir.parent
+    return (
+        _kakao_image_names(photos_dir)
+        | _kakao_image_names(room_dir / "non_posters")
+        | names_in_tombstone(room_dir)
+    )
 
 
 def _close_drawer() -> None:

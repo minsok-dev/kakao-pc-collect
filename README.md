@@ -105,6 +105,23 @@ kakao-pc-collect run --with-upload
 `upload`는 import(run → poster-classify → similar-detect)가 **끝난 뒤** 같은 실행에서 호출된다.  
 upload용으로 시각만 어긋난 별도 스케줄은 쓰지 않는다.
 
+## 로컬 파일 정리 (retention)
+
+수집과 **별도** 스케줄. 설계: [kakao-import-local/docs/local-retention-cleanup-design.md](../kakao-import-local/docs/local-retention-cleanup-design.md)
+
+```powershell
+# dry-run (기본)
+kakao-import cleanup
+
+# 실삭제 — .env 에 KAKAO_CLEANUP_APPLY=1 후 스케줄, 또는:
+kakao-import cleanup --apply
+
+# 작업 스케줄러 예 (매일 03:30)
+.\scripts\daily_local_cleanup.ps1
+```
+
+photos/non_posters 삭제는 `KAKAO_CLEANUP_ENABLE_PHOTOS=1` / `…_NON_POSTERS=1` 이 켜져 있을 때만.
+
 ## 단톡 홍보 예약
 
 수집과 **따로** 실행한다. 같은 시각에 돌리면 카카오톡 창 클릭이 겹친다.  
