@@ -107,7 +107,11 @@ upload용으로 시각만 어긋난 별도 스케줄은 쓰지 않는다.
 
 ## 로컬 파일 정리 (retention)
 
-수집과 **별도** 스케줄. 설계: [kakao-import-local/docs/local-retention-cleanup-design.md](../kakao-import-local/docs/local-retention-cleanup-design.md)
+수집과 **별도** 스케줄. 설계·운영 상태: [kakao-import-local/docs/local-retention-cleanup-design.md](../kakao-import-local/docs/local-retention-cleanup-design.md) §5.3–5.4
+
+<!-- [변경사유]: 2026-12-04 — dry-run 모니터링 중. 실삭제는 import .env APPLY=1 -->
+**현재(2026-12-04~):** 작업 `KakaoLocalCleanup` 매일 03:30, `KAKAO_CLEANUP_APPLY=0` → **삭제 없이** `cleanup-last-report.json`만 갱신.  
+실삭제·photos 켜기는 **스케줄 수정 없이** import `.env`만 변경. `git pull` 후 PC/스케줄러 **재시작 불필요** (다음 실행이 새 코드·env 사용).
 
 ```powershell
 # dry-run (기본)
