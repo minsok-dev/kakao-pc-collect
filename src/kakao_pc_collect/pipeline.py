@@ -19,6 +19,8 @@ from kakao_pc_collect.config import (
 )
 from kakao_pc_collect.drawer import (
     click_download,
+    dismiss_save_result_popup,
+    is_drawer_open,
     open_drawer,
     select_photo_batch,
 )
@@ -218,7 +220,7 @@ def collect_room(
     best_stem = watermark
 
     if photos:
-        # [변경사유]: 방별 배치 칸 수(10~50) — skip·선택에 동일 값 사용
+        # [변경사유]: 방별 배치 칸 수(5~50) — skip·선택에 동일 값 사용
         batch_n = effective_select_count(room, coords.select_count)
         log.info(
             "photo select_count room=%s n=%s (coords_default=%s)",
@@ -226,90 +228,121 @@ def collect_room(
             batch_n,
             coords.select_count,
         )
-        for batch_i in range(max_photo_batches):
-            photos_before = _existing_photo_names(photos_dir)
-            # [변경사유]: 복사 하한은 photos 에 남은 장만 본다. non_posters 는 이미 받은 이름 판정에만 쓴다
-            photos_only = _kakao_image_names(photos_dir)
-            skip = batch_i * batch_n
+        # [변경사유]: 추가 배치 시 서랍 창을 닫지 않고 재사용 — 종료/예외 시 finally 에서 일괄 닫기
+        dmd = effective_drawer_menu_downs(room, coords.drawer_menu_downs)
+        drawer_hwnd: int | None = None
+        try:
+            for batch_i in range(max_photo_batches):
+                photos_before = _existing_photo_names(photos_dir)
+                # [변경사유]: 복사 하한은 photos 에 남은 장만 본다. non_posters 는 이미 받은 이름 판정에만 쓴다
+                photos_only = _kakao_image_names(photos_dir)
+                skip = batch_i * batch_n
 
-            log.info("photo batch=%s skip_tiles=%s n=%s", batch_i + 1, skip, batch_n)
+                log.info("photo batch=%s skip_tiles=%s n=%s", batch_i + 1, skip, batch_n)
 
-            # [변경사유]: 방 타입별 drawer_menu_downs — 오픈 단톡방×2, 일반 단톡방×3
-            dmd = effective_drawer_menu_downs(room, coords.drawer_menu_downs)
-            drawer_hwnd = open_drawer(
-                room_hwnd, coords, dry_run=dry_run, drawer_menu_downs_override=dmd
-            )
-            select_photo_batch(
-                drawer_hwnd,
-                coords,
-                skip_tiles=skip,
-                dry_run=dry_run,
-                select_count=batch_n,
-            )
-            # [변경사유]: 선택 직후 스냅샷 — 같은 파일명 덮어쓰기는 mtime으로 감지
-            before_dl = snapshot_names(settings.download_dir)
-            before_mtime = snapshot_mtimes(settings.download_dir)
-            click_download(drawer_hwnd, coords, dry_run=dry_run)
-
-            if dry_run:
-                summary["photo_batches"] = batch_i + 1
-                summary["stop_reason"] = "dry_run"
-                break
-
-            new_names = wait_for_new_files(
-                settings.download_dir,
-                before=before_dl,
-                before_mtime=before_mtime,
-            )
-            to_copy = new_names
-            # [변경사유]: 첫 수집 3일 컷 + 이후에는 이미 가진 가장 오래된 스템보다 과거는 복사하지 않음
-            copy_floor = first_run_cutoff
-            if copy_floor is None and photos_only:
-                copy_floor = min_stem_among(list(photos_only))
-            if copy_floor:
-                to_copy = _names_on_or_after(new_names, copy_floor)
-                skipped_old = len(new_names) - len(to_copy)
-                if skipped_old:
-                    log.info(
-                        "skip_old count=%s floor=%s",
-                        skipped_old,
-                        copy_floor,
+                # [변경사유]: 서랍 창 생존 확인 — 열려 있으면 재사용, 닫혔으면 다시 열기
+                reusing = drawer_hwnd is not None and (
+                    dry_run or is_drawer_open(drawer_hwnd)
+                )
+                if not reusing:
+                    if drawer_hwnd is not None:
+                        log.info(
+                            "drawer closed unexpectedly before batch=%s — reopening",
+                            batch_i + 1,
+                        )
+                        focus_window(win)
+                    # [변경사유]: 방 타입별 drawer_menu_downs — 오픈 단톡방×2, 일반 단톡방×3
+                    drawer_hwnd = open_drawer(
+                        room_hwnd,
+                        coords,
+                        dry_run=dry_run,
+                        drawer_menu_downs_override=dmd,
                     )
-            copied = copy_new_images(
-                download_dir=settings.download_dir,
-                photos_dir=photos_dir,
-                names=to_copy,
-            )
-            total_copied += len(copied)
-            summary["photo_batches"] = batch_i + 1
+                else:
+                    log.info(
+                        "drawer reuse hwnd=%s batch=%s",
+                        drawer_hwnd,
+                        batch_i + 1,
+                    )
 
-            batch_for_judge = new_names or copied
-            stop, reason = _should_stop_room(
-                batch_names=batch_for_judge,
-                watermark=watermark,
-                photos_before=photos_before,
-                first_run_cutoff=first_run_cutoff,
-            )
-            # [변경사유]: 첫 수집에서 오래된 파일은 복사하지 않으므로 워터마크는 복사본 기준
-            mx = max_stem_among(copied)
-            if mx and (best_stem is None or mx > best_stem):
-                best_stem = mx
+                select_photo_batch(
+                    drawer_hwnd,
+                    coords,
+                    skip_tiles=skip,
+                    dry_run=dry_run,
+                    select_count=batch_n,
+                    reuse_drawer=reusing,
+                )
+                # [변경사유]: 선택 직후 스냅샷 — 같은 파일명 덮어쓰기는 mtime으로 감지
+                before_dl = snapshot_names(settings.download_dir)
+                before_mtime = snapshot_mtimes(settings.download_dir)
+                click_download(drawer_hwnd, coords, dry_run=dry_run)
 
-            log.info(
-                "batch judge stop=%s reason=%s copied=%s",
-                stop,
-                reason,
-                len(copied),
-            )
+                if dry_run:
+                    summary["photo_batches"] = batch_i + 1
+                    summary["stop_reason"] = "dry_run"
+                    break
 
-            _close_drawer()
-            focus_window(win)
+                new_names = wait_for_new_files(
+                    settings.download_dir,
+                    before=before_dl,
+                    before_mtime=before_mtime,
+                )
+                to_copy = new_names
+                # [변경사유]: 첫 수집 3일 컷 + 이후에는 이미 가진 가장 오래된 스템보다 과거는 복사하지 않음
+                copy_floor = first_run_cutoff
+                if copy_floor is None and photos_only:
+                    copy_floor = min_stem_among(list(photos_only))
+                if copy_floor:
+                    to_copy = _names_on_or_after(new_names, copy_floor)
+                    skipped_old = len(new_names) - len(to_copy)
+                    if skipped_old:
+                        log.info(
+                            "skip_old count=%s floor=%s",
+                            skipped_old,
+                            copy_floor,
+                        )
+                copied = copy_new_images(
+                    download_dir=settings.download_dir,
+                    photos_dir=photos_dir,
+                    names=to_copy,
+                )
+                total_copied += len(copied)
+                summary["photo_batches"] = batch_i + 1
 
-            if stop:
-                summary["stop_reason"] = reason
-                break
-        else:
-            summary["stop_reason"] = "max_batches"
+                batch_for_judge = new_names or copied
+                stop, reason = _should_stop_room(
+                    batch_names=batch_for_judge,
+                    watermark=watermark,
+                    photos_before=photos_before,
+                    first_run_cutoff=first_run_cutoff,
+                )
+                # [변경사유]: 첫 수집에서 오래된 파일은 복사하지 않으므로 워터마크는 복사본 기준
+                mx = max_stem_among(copied)
+                if mx and (best_stem is None or mx > best_stem):
+                    best_stem = mx
+
+                log.info(
+                    "batch judge stop=%s reason=%s copied=%s",
+                    stop,
+                    reason,
+                    len(copied),
+                )
+
+                if stop:
+                    summary["stop_reason"] = reason
+                    break
+
+                # [변경사유]: 다음 배치가 남아 있을 때만 저장 결과 팝업(ESC 1회)만 닫고 서랍 유지
+                # 마지막 배치(max_batches)면 finally 의 _close_drawer(ESC×2)가 팝업·서랍을 함께 닫음
+                if batch_i + 1 < max_photo_batches:
+                    dismiss_save_result_popup(dry_run=dry_run)
+            else:
+                summary["stop_reason"] = "max_batches"
+        finally:
+            if drawer_hwnd is not None and not dry_run:
+                _close_drawer()
+                focus_window(win)
 
         summary["copied"] = total_copied
         if best_stem and not dry_run:

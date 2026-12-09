@@ -163,20 +163,47 @@ def _snake_sequence(presses: int, cols: int) -> list[str]:
     return keys
 
 
+def is_drawer_open(drawer_hwnd: int | None) -> bool:
+    """서랍 창이 여전히 열려 있는지 확인.
+
+    [변경사유]: 배치 간 서랍 유지 시 창이 닫혔으면 다시 열기 위한 생존 체크.
+    """
+    if not drawer_hwnd:
+        return False
+    try:
+        import win32gui
+
+        if not win32gui.IsWindow(drawer_hwnd) or not win32gui.IsWindowVisible(drawer_hwnd):
+            return False
+        title = win32gui.GetWindowText(drawer_hwnd) or ""
+        return DRAWER_TITLE in title
+    except Exception:  # noqa: BLE001
+        return find_hwnd_by_title_contains(DRAWER_TITLE) is not None
+
+
+def dismiss_save_result_popup(*, dry_run: bool = False) -> None:
+    """다운로드 완료 「저장 결과」 팝업만 ESC 1회로 닫고 서랍 창은 유지.
+
+    [변경사유]: 기존 _close_drawer 는 ESC×2 로 팝업과 서랍을 모두 닫았음.
+    다음 배치가 남아 있을 때는 팝업만 닫아 서랍을 재사용한다.
+    """
+    if dry_run:
+        return
+    try:
+        _send("{ESC}")
+        time.sleep(0.35)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _home_to_first_tile(coords: CoordConfig) -> None:
     """
-    위·왼쪽을 더 이상 못 갈 때까지 이동 = 첫 이미지.
+    첫 이미지로 이동.
     [변경사유]: first_photo 좌표는 그리드 포커스용. 맨 앞 칸이 아님.
+    [변경사유]: 카톡 서랍 실측 — 사진 타일 포커스 상태에서 {HOME} 1회로 스크롤 위치 무관하게 첫 이미지 이동.
     """
-    ups = max(40, coords.preload_arrow_presses)
-    lefts = max(10, coords.grid_columns + 4)
-    log.info("home first-tile up=%s left=%s", ups, lefts)
-    for _ in range(ups):
-        _send("{UP}")
-        time.sleep(0.03)
-    for _ in range(lefts):
-        _send("{LEFT}")
-        time.sleep(0.03)
+    log.info("home first-tile via HOME")
+    _send("{HOME}")
     time.sleep(0.2)
 
 
@@ -187,18 +214,32 @@ def select_photo_batch(
     skip_tiles: int = 0,
     dry_run: bool = False,
     select_count: int | None = None,
+    reuse_drawer: bool = False,
 ) -> None:
     """
     포커스 → 첫 칸 → Shift 없이 칸 로드 → 첫 칸 → skip → Shift+방향키로 최대 50칸.
     [변경사유]: 방향키로 지나지 않은 칸은 선택이 안 됨. 50 초과 시 다운로드 비활성.
     [변경사유]: arrow_mode=right 권장 — Shift+RIGHT만(줄 끝은 UI가 다음 줄). 지그재그는 선택 깨짐.
-    [변경사유]: select_count 인자 — 방별 10~50 (None이면 coords 전역).
+    [변경사유]: select_count 인자 — 방별 5~50 (None이면 coords 전역).
+    [변경사유]: reuse_drawer=True — 서랍 유지 다음 배치 시 전경 복구 + 월 구분선(30~40px) 회피 2점 클릭 후 HOME.
     """
     # [변경사유]: 방별 배치 크기 우선, 없으면 coords.select_count (상한 50 유지)
     raw_n = select_count if select_count is not None else coords.select_count
     n = max(1, min(50, int(raw_n)))
     skip = max(0, int(skip_tiles))
     preload = max(n + skip, coords.preload_arrow_presses)
+
+    if reuse_drawer and not dry_run:
+        # [변경사유]: 저장 결과 팝업 닫은 뒤 서랍 전경 포커스 보장
+        bring_to_front(drawer_hwnd)
+        time.sleep(0.15)
+        # [변경사유]: 스크롤된 상태에서 first_photo 가 월 구분선(약 35px)에 걸릴 수 있어 y+45 먼저 클릭+HOME
+        alt_xy = (coords.first_photo[0], coords.first_photo[1] + 45)
+        click_client(
+            drawer_hwnd, alt_xy, dry_run=dry_run, label="first_photo_alt"
+        )
+        time.sleep(0.2)
+        _home_to_first_tile(coords)
 
     click_client(
         drawer_hwnd, coords.first_photo, dry_run=dry_run, label="first_photo"

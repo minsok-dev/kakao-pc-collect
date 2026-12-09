@@ -41,9 +41,11 @@ def test_room_dirs_under_raw_root() -> None:
 
 
 def test_clamp_select_count() -> None:
+    # [변경사유]: 최소 한도 10 → 5 하향 반영
+    assert clamp_select_count(5) == 5
     assert clamp_select_count(10) == 10
     assert clamp_select_count(50) == 50
-    assert clamp_select_count(1) == 10
+    assert clamp_select_count(1) == 5
     assert clamp_select_count(99) == 50
 
 

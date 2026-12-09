@@ -38,12 +38,13 @@ ROOM_TYPE_DEFAULTS: dict[str, int] = {
 }
 
 # [변경사유]: 카톡 서랍 다운로드 상한 50 · 방별 최소 10 (작은 방 단축)
-SELECT_COUNT_MIN = 10
+# [변경사유]: 작은 방 불필요 다운로드 축소 — 최소 한도 10 → 5
+SELECT_COUNT_MIN = 5
 SELECT_COUNT_MAX = 50
 
 
 def clamp_select_count(n: int) -> int:
-    """한 배치 선택 칸 수를 10~50으로 제한."""
+    """한 배치 선택 칸 수를 5~50으로 제한."""
     return max(SELECT_COUNT_MIN, min(SELECT_COUNT_MAX, int(n)))
 
 
@@ -55,7 +56,7 @@ def effective_drawer_menu_downs(room: "RoomSpec", coords_default: int = 2) -> in
 
 
 def effective_select_count(room: "RoomSpec", coords_default: int = 50) -> int:
-    """방별 한 배치 선택 칸 수 (rooms.yaml > coords 전역), 10~50 clamp."""
+    """방별 한 배치 선택 칸 수 (rooms.yaml > coords 전역), 5~50 clamp."""
     raw = room.select_count if room.select_count is not None else coords_default
     return clamp_select_count(raw)
 
