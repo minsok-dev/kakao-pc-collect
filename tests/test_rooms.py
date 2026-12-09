@@ -23,10 +23,13 @@ def test_enabled_rooms_include_collect_targets() -> None:
         ("gangnamton_news", "강남턴 소식방"),
         ("hongdae_bonita", "홍대보니따 오픈채팅방"),
         ("info_latin_korea", "(전국라틴댄스)"),
-        ("gyeonggi_latin_news", "경기라틴소식방"),
+        ("gyeonggi_latin_news", "경기라틴댄스"),
         ("hongton_latin", "홍턴 라틴클럽"),
         ("musica_bachata", "musica bachata"),
         ("ksf_salva_tour", "K.S.F 해외 살바키투어"),
+        ("on2_kizomba", "온투 키좀바 단톡방"),
+        ("tango_milonga_share", "전국 탱고 밀롱가 공유방"),
+        ("tango_class_milonga_info", "전국탱고수업.밀롱가정보공유방"),
     ]
 
 

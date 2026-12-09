@@ -3,8 +3,13 @@
 #
 # room_type: "open"(오픈 단톡방, drawer Down×2) | "general"(일반 단톡방, drawer Down×3)
 # drawer_menu_downs: 숫자를 직접 쓰면 room_type 기본값을 덮어씀 (캘리브레이션용)
-# select_count: 한 배치 선택 칸 수 10~50 (미지정 시 coords.yaml 전역, 기본 50)
+# select_count: 한 배치 선택 칸 수 5~50 (미지정 시 coords.yaml 전역, 기본 50)
 rooms:
+  - id: promo_test
+    search: "댄스인포관리자"
+    enabled: false
+    room_type: general
+    select_count: 1
   - id: danceinfo_registration
     search: "댄스인포 행사.강습 등록방"
     enabled: true
@@ -33,19 +38,39 @@ rooms:
     enabled: true
     room_type: general  # 일반 단톡방 → drawer Down×3
   - id: gyeonggi_latin_news
-    search: "경기라틴소식방"
+    search: "경기라틴댄스"
     enabled: true
     room_type: open    # 오픈 단톡방 (확인 필요 시 general 로 변경)
+    select_count: 10
   - id: hongton_latin
     search: "홍턴 라틴클럽"
     enabled: true
     room_type: open    # 오픈 단톡방 (확인 필요 시 general 로 변경)
   # [변경사유]: 일반 단톡방 — 서랍 메뉴 Down×3
+    select_count: 5
   - id: musica_bachata
     search: "musica bachata"
     enabled: true
     room_type: general  # 일반 단톡방 → drawer Down×3
+    select_count: 5
   - id: ksf_salva_tour
     search: "K.S.F 해외 살바키투어"
     enabled: true
     room_type: open    # 오픈 단톡방
+    select_count: 5
+# [변경사유]: 키좀바·탱고 수집 방 3개 추가 (실행 서버 rooms.yaml 동기화)
+  - id: on2_kizomba
+    search: "온투 키좀바 단톡방"
+    enabled: true
+    room_type: open    # 오픈 단톡방
+    select_count: 5
+  - id: tango_milonga_share
+    search: "전국 탱고 밀롱가 공유방"
+    enabled: true
+    room_type: open    # 오픈 단톡방
+    select_count: 5
+  - id: tango_class_milonga_info
+    search: "전국탱고수업.밀롱가정보공유방"
+    enabled: true
+    room_type: open    # 오픈 단톡방
+    select_count: 5
