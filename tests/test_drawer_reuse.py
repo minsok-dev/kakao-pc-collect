@@ -229,3 +229,12 @@ def test_run_cmd_logged_writes_to_file_only_on_success(
     assert captured_timeout == [pipeline.IMPORT_CMD_TIMEOUT_SEC]
     assert "line1\nline2\n" in log_path.read_text(encoding="utf-8")
     assert capsys.readouterr().err == ""
+
+
+def test_timeout_for_import_cmd_per_step() -> None:
+    """[변경사유]: 단계별 소요시간 차이에 따른 타임아웃 배분 검증."""
+    assert pipeline._timeout_for_import_cmd("run") == 3600
+    assert pipeline._timeout_for_import_cmd("poster-classify") == 2700
+    assert pipeline._timeout_for_import_cmd("similar-detect") == 2700
+    assert pipeline._timeout_for_import_cmd("upload") == 5400
+    assert pipeline._timeout_for_import_cmd("unknown") == pipeline.IMPORT_CMD_TIMEOUT_SEC

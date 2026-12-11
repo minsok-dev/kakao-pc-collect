@@ -521,8 +521,21 @@ def run_collect(
             detach_file_handler(file_handler)
 
 
-# [변경사유]: kakao-import 서브프로세스 무한 대기 방지 (단계당 최대 30분)
-IMPORT_CMD_TIMEOUT_SEC = 1800
+# [변경사유]: kakao-import 서브프로세스 무한 대기 방지 — 단계별 소요시간 편차·방 증가를 고려한 타임아웃(초)
+# 스케줄러 제한(4시간) 안에서 각 단계가 넉넉히 돌도록 배분:
+# run(60분), poster-classify(45분), similar-detect(45분), upload(90분, 건당 sleep 5~10초)
+IMPORT_CMD_TIMEOUT_SEC = 3600
+IMPORT_CMD_TIMEOUTS: dict[str, int] = {
+    "run": 3600,
+    "poster-classify": 2700,
+    "similar-detect": 2700,
+    "upload": 5400,
+}
+
+
+def _timeout_for_import_cmd(subcmd: str) -> int:
+    """kakao-import 서브커맨드별 타임아웃(초) 반환."""
+    return IMPORT_CMD_TIMEOUTS.get(subcmd, IMPORT_CMD_TIMEOUT_SEC)
 
 
 def _run_cmd_logged(
@@ -685,8 +698,12 @@ def _call_kakao_import_cmds(
     if run_upload:
         cmds.append(["kakao-import", "upload", "--no-dry-run", *room_args])
     for cmd in cmds:
+        subcmd = cmd[1] if len(cmd) > 1 else ""
+        step_timeout = _timeout_for_import_cmd(subcmd)
         try:
-            _run_cmd_logged(cmd, cwd=root, log_path=log_path)
+            _run_cmd_logged(
+                cmd, cwd=root, log_path=log_path, timeout_sec=step_timeout
+            )
         except FileNotFoundError:
             py = root / ".venv" / "Scripts" / "python.exe"
             if not py.is_file():
@@ -695,7 +712,9 @@ def _call_kakao_import_cmds(
             alt = [str(py), "-m", "kakao_import", *cmd[1:]]
             log.info("fallback exec %s", " ".join(alt))
             try:
-                _run_cmd_logged(alt, cwd=root, log_path=log_path)
+                _run_cmd_logged(
+                    alt, cwd=root, log_path=log_path, timeout_sec=step_timeout
+                )
             except subprocess.CalledProcessError as exc:
                 _raise_if_db_locked(exc)
                 # [변경사유]: upload OFF 일 때만 classify fail-open. upload ON 이면 fail-closed
