@@ -521,13 +521,23 @@ def run_collect(
             detach_file_handler(file_handler)
 
 
+# [변경사유]: kakao-import 서브프로세스 무한 대기 방지 (단계당 최대 30분)
+IMPORT_CMD_TIMEOUT_SEC = 1800
+
+
 def _run_cmd_logged(
     cmd: list[str],
     *,
     cwd: Path,
     log_path: Path | None,
+    timeout_sec: int = IMPORT_CMD_TIMEOUT_SEC,
 ) -> None:
-    """kakao-import 출력을 콘솔과 실행 로그 파일에 같이 남긴다."""
+    """kakao-import 출력을 실행 로그 파일에 남긴다.
+
+    [변경사유]: 5MB 이상 대량 출력을 콘솔(sys.stderr)에 그대로 쓰면 Windows 콘솔 QuickEdit
+    선택 상태에서 프로세스가 수십 시간 멈추는 사고가 발생함.
+    log_path 가 있으면 전체 출력은 파일에만 기록하고 콘솔에는 요약(오류 시 tail)만 남긴다.
+    """
     log.info("exec %s", " ".join(cmd))
     proc = subprocess.run(
         cmd,
@@ -538,14 +548,25 @@ def _run_cmd_logged(
         text=True,
         encoding="utf-8",
         errors="replace",
+        timeout=timeout_sec,
     )
     out = proc.stdout or ""
     if out:
-        sys.stderr.write(out if out.endswith("\n") else out + "\n")
         if log_path is not None:
             with log_path.open("a", encoding="utf-8") as fp:
                 fp.write(f"\n--- exec {' '.join(cmd)} ---\n")
                 fp.write(out if out.endswith("\n") else out + "\n")
+            log.info(
+                "exec done rc=%s output_bytes=%s log=%s",
+                proc.returncode,
+                len(out.encode("utf-8", errors="replace")),
+                log_path.name,
+            )
+            if proc.returncode != 0:
+                tail = "\n".join(out.splitlines()[-40:])
+                sys.stderr.write(tail + "\n")
+        else:
+            sys.stderr.write(out if out.endswith("\n") else out + "\n")
     if proc.returncode != 0:
         raise subprocess.CalledProcessError(proc.returncode, cmd, output=out)
 

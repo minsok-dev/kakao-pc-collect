@@ -205,3 +205,27 @@ def test_collect_room_reopens_drawer_if_closed_unexpectedly(
     assert summary["photo_batches"] == 2
     assert len(open_calls) == 2
     assert reuse_flags == [False, False]
+
+
+def test_run_cmd_logged_writes_to_file_only_on_success(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """[변경사유]: log_path 지정 시 정상 출력은 파일에만 기록하고 stderr 를 막지 않음."""
+    captured_timeout: list[int | None] = []
+
+    class _FakeProc:
+        returncode = 0
+        stdout = "line1\nline2\n"
+
+    def _fake_run(cmd, **kwargs):
+        captured_timeout.append(kwargs.get("timeout"))
+        return _FakeProc()
+
+    monkeypatch.setattr(pipeline.subprocess, "run", _fake_run)
+    log_path = tmp_path / "import-chain.log"
+
+    pipeline._run_cmd_logged(["echo", "hi"], cwd=tmp_path, log_path=log_path)
+
+    assert captured_timeout == [pipeline.IMPORT_CMD_TIMEOUT_SEC]
+    assert "line1\nline2\n" in log_path.read_text(encoding="utf-8")
+    assert capsys.readouterr().err == ""
