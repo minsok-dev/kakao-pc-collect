@@ -49,6 +49,34 @@ def test_build_run_report_success(tmp_path: Path) -> None:
     assert report["upload"]["skipped_uploaded"] == 10
     assert "성공" in report["admin_summary_ko"]
     assert "hongdae_bonita" in report["admin_summary_ko"]
+    assert "방(1):" in report["admin_summary_ko"]
+
+
+def test_admin_summary_lists_all_rooms_with_count() -> None:
+    # [변경사유]: 방 앞 5개 잘림 제거 — 전체 id·개수가 요약에 나와야 함
+    room_ids = [
+        "danceinfo_registration",
+        "gangnam_latin",
+        "gangnamton_news",
+        "hongdae_bonita",
+        "info_latin_korea",
+        "gyeonggi_latin_news",
+        "hongton_latin",
+    ]
+    summary = build_admin_summary_ko(
+        {
+            "ok": True,
+            "exit_reason": "success",
+            "rooms": room_ids,
+            "collect": {"copied_total": 10},
+            "finished_at": "2026-12-15T02:00:00",
+        }
+    )
+    assert f"방({len(room_ids)}):" in summary
+    for rid in room_ids:
+        assert rid in summary
+    assert "gyeonggi_latin_news" in summary
+    assert "hongton_latin" in summary
 
 
 def test_build_run_report_cookie_expired(tmp_path: Path) -> None:

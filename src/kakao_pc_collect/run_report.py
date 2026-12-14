@@ -137,7 +137,10 @@ def build_admin_summary_ko(report: dict[str, Any]) -> str:
     status = "성공" if ok else "실패"
     reason = str(report.get("exit_reason") or "")
     rooms = report.get("rooms") or []
-    room_s = ",".join(str(r) for r in rooms[:5]) if rooms else "-"
+    # [변경사유]: 방 앞 5개만 보이던 제한 제거 — 전체 id + 개수 표기
+    room_ids = [str(r) for r in rooms if str(r)]
+    room_s = ",".join(room_ids) if room_ids else "-"
+    room_n = len(room_ids)
     upload = report.get("upload") if isinstance(report.get("upload"), dict) else {}
     ocr = upload.get("ocr_queued")
     http_ok = upload.get("http_ok")
@@ -148,7 +151,7 @@ def build_admin_summary_ko(report: dict[str, Any]) -> str:
     copied = collect.get("copied_total")
     lines = [
         f"[카카오수집] {status}",
-        f"방: {room_s}",
+        f"방({room_n}): {room_s}",
     ]
     if copied is not None:
         lines.append(f"수집복사: {copied}")
