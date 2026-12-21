@@ -152,9 +152,33 @@ def cmd_promo(
     """
     from kakao_pc_collect.promo_campaign import PromoCampaignError
     from kakao_pc_collect.promo_send import run_promo
-    from kakao_pc_collect.ui_lock import kakao_ui_lock
+    from kakao_pc_collect.promo_weekly import (
+        notify_dated_promo_config_error,
+        notify_dated_promo_result,
+    )
+    from kakao_pc_collect.ui_lock import NOTIFY_WAIT_SEC, UiBusy, kakao_ui_lock
 
     settings = ctx.obj["settings"]
+    # [변경사유]: 일별 홍보도 요일별 홍보처럼 발송 결과를 관리자 방에 알린다.
+    notify_search = (settings.admin_notify_search or "").strip()
+
+    def _notifier(text: str) -> dict:
+        from kakao_pc_collect.admin_notify import send_admin_summary
+
+        try:
+            with kakao_ui_lock(
+                settings.data_dir, owner="promo-notify", wait_sec=NOTIFY_WAIT_SEC
+            ):
+                return send_admin_summary(
+                    search=notify_search,
+                    text=text,
+                    coords=settings.coords,
+                    dry_run=False,
+                )
+        except UiBusy as exc:
+            return {"ok": False, "error": f"ui_busy:{exc.owner}"}
+
+    notifier = _notifier if (notify_search and not dry_run) else None
     try:
         out = run_promo(
             campaign,
@@ -168,7 +192,17 @@ def cmd_promo(
             ui_lock=lambda: kakao_ui_lock(settings.data_dir, owner="promo", wait_sec=0),
         )
     except PromoCampaignError as exc:
+        notify_dated_promo_config_error(
+            campaign, str(exc), notifier=notifier, dry_run=dry_run
+        )
         raise click.ClickException(str(exc)) from exc
+    notify_dated_promo_result(
+        campaign,
+        out,
+        notifier=notifier,
+        force=force,
+        dry_run=dry_run,
+    )
     click.echo(json.dumps(out, ensure_ascii=False, indent=2))
     if not out.get("ok"):
         raise click.ClickException(str(out.get("status") or "promo failed"))

@@ -303,6 +303,54 @@ def run_weekly_promo(
     return out
 
 
+def notify_dated_promo_result(
+    campaign_path: Path,
+    out: dict[str, Any],
+    *,
+    moment: datetime | None = None,
+    notifier: Callable[[str], dict[str, Any]] | None = None,
+    force: bool = False,
+    dry_run: bool = False,
+) -> None:
+    """
+    일별 캠페인(`promo --campaign`)의 결과를 요일별 홍보와 같은 기준으로 관리자 방에 알린다.
+    [변경사유]: 일별 홍보는 전송 기록만 남기고 관리자 방에 결과를 보내지 않았다.
+    기록은 캠페인 옆 `<파일명>.sent.json`의 meta에 남겨 같은 캠페인 결과를 한 번만 알린다.
+    """
+    if dry_run or notifier is None:
+        return
+    sent_path = campaign_path.with_name(campaign_path.name + ".sent.json")
+    if force:
+        # [변경사유]: 수동 재발송은 요일별 홍보와 같이 결과 알림도 다시 보낸다.
+        update_meta(sent_path, notified=False, expired_notified=False)
+    _maybe_notify_result(out, sent_path, moment or datetime.now(), notifier)
+
+
+def notify_dated_promo_config_error(
+    campaign_path: Path,
+    detail: str,
+    *,
+    moment: datetime | None = None,
+    notifier: Callable[[str], dict[str, Any]] | None = None,
+    dry_run: bool = False,
+) -> None:
+    """
+    일별 캠페인 설정 오류를 관리자 방에 한 번 알린다.
+    [변경사유]: 요일별 홍보는 설정 오류를 알리므로 일별 홍보도 같게 맞춘다.
+    """
+    if dry_run or notifier is None:
+        return
+    sent_path = campaign_path.with_name(campaign_path.name + ".sent.json")
+    _notify_once(
+        sent_path,
+        "config_error_notified",
+        build_promo_summary_ko(
+            "config_error", moment=moment or datetime.now(), detail=detail
+        ),
+        notifier,
+    )
+
+
 def check_weekly_campaigns(
     campaign_dir: Path,
     room_specs: list[RoomSpec],
