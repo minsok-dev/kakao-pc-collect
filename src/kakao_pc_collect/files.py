@@ -122,7 +122,9 @@ def copy_new_images(
 ) -> list[str]:
     """
     방 photos 로 복사. ` (N)` 은 카톡 원본명으로 저장.
-    dest 가 있으면 스킵. 반환=실제 복사된 원본 파일명.
+    dest 가 있으면 스킵. 같은 방 non_posters 에 같은 이름이 있어도 스킵.
+    [변경사유]: non_poster 이동 후 같은 이름이 photos 로 다시 복사되던 경로를 막는다.
+    반환=실제 복사된 원본 파일명.
     """
     photos_dir.mkdir(parents=True, exist_ok=True)
     copied: list[str] = []
@@ -137,6 +139,11 @@ def copy_new_images(
             continue
         if dst.is_file():
             log.info("copy skip exists src=%s dest=%s", name, dest_name)
+            continue
+        # [변경사유]: non_posters 로 옮긴 이름을 photos 로 다시 복사하지 않는다
+        parked = photos_dir.parent / "non_posters" / dest_name
+        if parked.is_file():
+            log.info("copy skip non_posters src=%s dest=%s", name, dest_name)
             continue
         shutil.copy2(src, dst)
         copied.append(dest_name)

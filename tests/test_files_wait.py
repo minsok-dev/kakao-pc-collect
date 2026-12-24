@@ -81,3 +81,21 @@ def test_copy_strips_duplicate_suffix(tmp_path: Path) -> None:
         download_dir=dl, photos_dir=photos, names=[src_name]
     )
     assert again == []
+
+
+def test_copy_skips_name_already_in_non_posters(tmp_path: Path) -> None:
+    # [변경사유]: non_posters 로 옮긴 이름을 photos 로 다시 복사하지 않는다
+    room = tmp_path / "gangnam"
+    dl = tmp_path / "dl"
+    photos = room / "photos"
+    parked = room / "non_posters"
+    dl.mkdir()
+    photos.mkdir(parents=True)
+    parked.mkdir()
+    name = "KakaoTalk_20260817_171930427_13.jpg"
+    (dl / name).write_bytes(b"img")
+    (parked / name).write_bytes(b"img")
+    copied = copy_new_images(download_dir=dl, photos_dir=photos, names=[name])
+    assert copied == []
+    assert not (photos / name).exists()
+    assert (parked / name).read_bytes() == b"img"
